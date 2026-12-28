@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lineage_version">NovaOS Version</string>
+    <string name="lineage_vendor_version">InfYNova Security Patch</string>
+    <string name="build_maintainer">InfYNova</string>
+    <string name="device_info_protected_single_press">Tap to show NovaOS build info</string>
+</resources>
