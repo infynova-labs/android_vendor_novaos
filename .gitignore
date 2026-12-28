@@ -1,0 +1,5 @@
+keys/*.pk8
+keys/*.pem
+keys/*.x509.pem
+*.keystore
+*.jks

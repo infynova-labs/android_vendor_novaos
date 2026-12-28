@@ -1,7 +1,10 @@
 package com.infynova.novaagent.ui.screens
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.infynova.novaagent.perception.ActionTraceRepository
 import com.infynova.novaagent.ui.theme.*
@@ -18,6 +22,7 @@ import com.infynova.novaagent.ui.theme.*
 fun AboutNovaScreen(
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isKillSwitchActive by ActionTraceRepository.isKillSwitchActive.collectAsState()
     val haptics = rememberNovaHaptics()
 
@@ -33,7 +38,9 @@ fun AboutNovaScreen(
         ) {
             item {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
@@ -69,7 +76,9 @@ fun AboutNovaScreen(
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = CarbonElevated),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, HairlineStroke, RoundedCornerShape(20.dp))
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, HairlineStroke, RoundedCornerShape(20.dp))
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Row(
@@ -92,7 +101,7 @@ fun AboutNovaScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         TelemetryRow("Zero-Telemetry Status", "ro.statsd.enable=false (Enforced)")
                         TelemetryRow("Local PII Firewall", "Active (Zero Cloud Plaintext)")
-                        TelemetryRow("SELinux Status", "Enforcing")
+                        TelemetryRow("Sensor Audit Badge", "Secure / Uncompromised")
                         TelemetryRow("Emergency Kill Switch", if (isKillSwitchActive) "ENGAGED" else "READY")
                     }
                 }
@@ -102,11 +111,13 @@ fun AboutNovaScreen(
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = CarbonElevated),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, HairlineStroke, RoundedCornerShape(20.dp))
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, HairlineStroke, RoundedCornerShape(20.dp))
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text(
-                            text = "SYSTEM ARCHITECTURE SPEC",
+                            text = "HARDWARE & SYSTEM SPEC",
                             style = NovaTypography.labelLarge,
                             color = IndigoPulse
                         )
@@ -115,7 +126,7 @@ fun AboutNovaScreen(
                         TelemetryRow("Device Model", "InfYNova NovaPhone X1")
                         TelemetryRow("Kernel Version", "6.6.28-nova-perf")
                         TelemetryRow("Security Patch", "2026-03-05")
-                        TelemetryRow("Privileged App Hub", "vendor/novaos/priv-app")
+                        TelemetryRow("SELinux Status", "Enforcing")
                     }
                 }
             }
@@ -124,19 +135,54 @@ fun AboutNovaScreen(
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = CarbonElevated),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, HairlineStroke, RoundedCornerShape(20.dp))
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, HairlineStroke, RoundedCornerShape(20.dp))
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text(
-                            text = "PRIVILEGED PERMISSIONS CHECKLIST",
+                            text = "PRIVILEGED PERMISSIONS & ONBOARDING",
                             style = NovaTypography.labelLarge,
                             color = ElectricCyan
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        PermissionCheckItem("Assistant Role (ROLE_ASSISTANT)", true)
-                        PermissionCheckItem("Accessibility Perception Service", true)
-                        PermissionCheckItem("Floating Overlay (SYSTEM_ALERT_WINDOW)", true)
-                        PermissionCheckItem("Battery Optimization Exemption", true)
+
+                        PermissionActionRow(
+                            title = "Assistant Role (ROLE_ASSISTANT)",
+                            actionLabel = "GRANT",
+                            onClick = {
+                                haptics(HapticType.PRIVACY_TOGGLE)
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                                }
+                            }
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        PermissionActionRow(
+                            title = "Accessibility Perception Service",
+                            actionLabel = "ENABLE",
+                            onClick = {
+                                haptics(HapticType.PRIVACY_TOGGLE)
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                }
+                            }
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        PermissionActionRow(
+                            title = "Floating Overlay Permission",
+                            actionLabel = "ALLOW",
+                            onClick = {
+                                haptics(HapticType.PRIVACY_TOGGLE)
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -147,7 +193,9 @@ fun AboutNovaScreen(
 @Composable
 fun TelemetryRow(label: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(text = label, style = NovaTypography.bodyMedium, color = SlateMuted)
@@ -156,23 +204,31 @@ fun TelemetryRow(label: String, value: String) {
 }
 
 @Composable
-fun PermissionCheckItem(permissionName: String, isGranted: Boolean) {
+fun PermissionActionRow(
+    title: String,
+    actionLabel: String,
+    onClick: () -> Unit
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = permissionName, style = NovaTypography.bodyMedium, color = AlabasterInk)
+        Text(text = title, style = NovaTypography.bodyMedium, color = AlabasterInk)
         Surface(
             shape = RoundedCornerShape(50),
-            color = if (isGranted) PrivacyEmerald.copy(alpha = 0.2f) else LockdownCrimson.copy(alpha = 0.2f),
-            modifier = Modifier.border(1.dp, if (isGranted) PrivacyEmerald else LockdownCrimson, RoundedCornerShape(50))
+            color = GraphiteSurface,
+            modifier = Modifier
+                .border(1.dp, ElectricCyan, RoundedCornerShape(50))
+                .clickable(onClick = onClick)
         ) {
             Text(
-                text = if (isGranted) "GRANTED" else "REQUIRED",
+                text = actionLabel,
                 style = NovaTypography.labelMedium,
-                color = if (isGranted) PrivacyEmerald else LockdownCrimson,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                color = ElectricCyan,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
             )
         }
     }

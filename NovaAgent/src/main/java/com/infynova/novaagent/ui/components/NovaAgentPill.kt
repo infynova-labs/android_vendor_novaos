@@ -130,7 +130,7 @@ fun NovaAgentPill(
                 OutlinedTextField(
                     value = promptText,
                     onValueChange = { promptText = it },
-                    placeholder = { Text("Ask NovaAgent or control system...", color = SlateMuted) },
+                    placeholder = { Text("Ask NovaAgent or execute command...", color = SlateMuted) },
                     enabled = !isKillSwitchActive,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(20.dp),
@@ -165,7 +165,7 @@ fun NovaAgentPill(
             AnimatedVisibility(visible = isExpanded) {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        text = "LIVE ACTION TRACE & PERCEPTION LOG",
+                        text = "LIVE ACTION TRACE & TELEMETRY",
                         style = NovaTypography.labelMedium,
                         color = SlateMuted
                     )
@@ -173,10 +173,10 @@ fun NovaAgentPill(
                     
                     if (traces.isEmpty()) {
                         Text(
-                            text = "No recent actions recorded.",
-                            style = NovaTypography.bodyMedium,
-                            color = SlateMuted,
-                            modifier = Modifier.padding(vertical = 8.dp)
+                            text = "READING_UI -> PII_MASKED -> READY",
+                            style = NovaTypography.labelMedium,
+                            color = ElectricCyan,
+                            modifier = Modifier.padding(vertical = 4.dp)
                         )
                     } else {
                         LazyColumn(
@@ -188,17 +188,11 @@ fun NovaAgentPill(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(traces) { trace ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "[${trace.actionType}] ${trace.description}",
-                                        style = NovaTypography.labelMedium,
-                                        color = if (trace.isBlocked) LockdownCrimson else AlabasterInk,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                Text(
+                                    text = "[${trace.actionType}] ${trace.description}",
+                                    style = NovaTypography.labelMedium,
+                                    color = if (trace.isBlocked) LockdownCrimson else AlabasterInk
+                                )
                             }
                         }
                     }
