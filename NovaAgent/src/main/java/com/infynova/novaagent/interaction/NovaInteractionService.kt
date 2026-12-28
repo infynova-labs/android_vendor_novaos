@@ -6,12 +6,14 @@ import android.graphics.PixelFormat
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -21,11 +23,19 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import android.service.voice.VoiceInteractionService
-import com.infynova.novaagent.agent.HybridIntelligenceRouter
+import com.infynova.novaagent.NovaAgentApplication
+import com.infynova.novaagent.agent.InstinctExecutionResult
+import com.infynova.novaagent.agent.InstinctFourTierRouter
+import com.infynova.novaagent.core.KillSwitchController
 import com.infynova.novaagent.perception.ActionTraceRepository
 import com.infynova.novaagent.ui.components.NovaAgentPill
 import com.infynova.novaagent.ui.theme.NovaOSTheme
-import java.util.Locale
+import java.io.Closeable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class NovaInteractionService : VoiceInteractionService(), LifecycleOwner, SavedStateRegistryOwner {
 
@@ -37,8 +47,12 @@ class NovaInteractionService : VoiceInteractionService(), LifecycleOwner, SavedS
 
     private var windowManager: WindowManager? = null
     private var floatingView: ComposeView? = null
-    private lateinit var hybridRouter: HybridIntelligenceRouter
+    private lateinit var instinctRouter: InstinctFourTierRouter
     private var speechRecognizer: SpeechRecognizer? = null
+    private val interactionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var killSwitchRegistration: Closeable? = null
+    private var executionResult by mutableStateOf<InstinctExecutionResult?>(null)
 
     override fun onCreate() {
         super.onCreate()
@@ -46,8 +60,21 @@ class NovaInteractionService : VoiceInteractionService(), LifecycleOwner, SavedS
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        hybridRouter = HybridIntelligenceRouter(this)
-        
+        instinctRouter = (application as NovaAgentApplication).instinctRouter
+        killSwitchRegistration = KillSwitchController.registerAbortHandler(
+            "Voice interaction"
+        ) {
+            val stopRecognition = {
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+                speechRecognizer = null
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                stopRecognition()
+            } else {
+                mainHandler.post { stopRecognition() }
+            }
+        }
         ActionTraceRepository.addTrace("SYSTEM", "NovaInteractionService initialized with Floating Overlay controller.")
     }
 
@@ -78,10 +105,30 @@ class NovaInteractionService : VoiceInteractionService(), LifecycleOwner, SavedS
             setViewTreeLifecycleOwner(this@NovaInteractionService)
             setViewTreeSavedStateRegistryOwner(this@NovaInteractionService)
             setContent {
-                NovaOSTheme {
+                val bharatStatus by
+                    (application as NovaAgentApplication).bharatModeController.status.collectAsState()
+                NovaOSTheme(highContrast = bharatStatus.enabled) {
                     NovaAgentPill(
                         onQuerySubmitted = { query ->
-                            hybridRouter.routeCommand(query)
+                            interactionScope.launch {
+                                executionResult = instinctRouter.executePrompt(query)
+                            }
+                        },
+                        executionResult = executionResult,
+                        onConfirmAction = {
+                            executionResult?.taskId?.let { taskId ->
+                                interactionScope.launch {
+                                    executionResult = instinctRouter.confirmPendingAction(
+                                        taskId,
+                                        humanConfirmed = true
+                                    )
+                                }
+                            }
+                        },
+                        onDeclineAction = {
+                            executionResult?.taskId?.let { taskId ->
+                                executionResult = instinctRouter.declinePendingAction(taskId)
+                            }
                         }
                     )
                 }
@@ -113,6 +160,10 @@ class NovaInteractionService : VoiceInteractionService(), LifecycleOwner, SavedS
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         speechRecognizer?.destroy()
+        speechRecognizer = null
+        killSwitchRegistration?.close()
+        killSwitchRegistration = null
+        interactionScope.cancel()
         super.onDestroy()
     }
 }

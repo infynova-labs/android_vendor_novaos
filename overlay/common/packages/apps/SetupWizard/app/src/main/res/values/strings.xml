@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="os_name" translatable="false">NovaOS</string>
+    <string name="setup_welcome_message">Welcome to <xliff:g id="name" example="NovaOS">%1$s</xliff:g></string>
+</resources>

@@ -1,5 +1,6 @@
 package com.infynova.novaagent.perception
 
+import com.infynova.novaagent.core.KillSwitchController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,9 +30,18 @@ object ActionTraceRepository {
     }
 
     fun setKillSwitch(active: Boolean) {
+        if (active) KillSwitchController.abortAll() else KillSwitchController.reset()
+    }
+
+    internal fun applyKillSwitchState(active: Boolean) {
         _isKillSwitchActive.value = active
         if (active) {
-            addTrace("KILL_SWITCH", "EMERGENCY KILL SWITCH ACTIVATED: All agent actions halted.", blocked = true)
+            val trace = ActionTrace(
+                actionType = "KILL_SWITCH",
+                description = "Emergency kill switch activated; agent actions halted.",
+                isBlocked = true
+            )
+            _traces.update { current -> listOf(trace) + current.take(49) }
         }
     }
 

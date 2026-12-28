@@ -37,12 +37,40 @@ private val NovaDarkColorScheme = darkColorScheme(
     scrim = Color.Black
 )
 
+private val BharatHighContrastColorScheme = darkColorScheme(
+    primary = ElectricCyan,
+    onPrimary = Color.Black,
+    primaryContainer = Color(0xFF003B42),
+    onPrimaryContainer = Color.White,
+    secondary = Color.White,
+    onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF202020),
+    onSecondaryContainer = Color.White,
+    tertiary = Color.White,
+    onTertiary = Color.Black,
+    background = Color.Black,
+    onBackground = Color.White,
+    surface = Color(0xFF080808),
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF181818),
+    onSurfaceVariant = Color.White,
+    surfaceTint = ElectricCyan,
+    outline = Color.White,
+    outlineVariant = Color.White,
+    error = Color(0xFFFF6B6B),
+    onError = Color.Black,
+    scrim = Color.Black
+)
+
 @Composable
 fun NovaOSTheme(
     dynamicColor: Boolean = true,
+    highContrast: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val colorScheme = if (highContrast) {
+        BharatHighContrastColorScheme
+    } else if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         dynamicDarkColorScheme(LocalContext.current).copy(
             primary = ElectricCyan,
             onPrimary = ObsidianCanvas,

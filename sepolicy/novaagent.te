@@ -1,2 +1,1 @@
-# Allow privileged system_ext apps (NovaAgent) to interact cleanly in enforcing mode
-allow priv_app sysfs:file { read open getattr };
+# NovaAgent currently uses platform APIs and requires no additional SELinux grants.

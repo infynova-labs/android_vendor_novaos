@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,21 +18,29 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.infynova.novaagent.agent.InstinctExecutionResult
+import com.infynova.novaagent.core.KillSwitchController
 import com.infynova.novaagent.perception.ActionTraceRepository
 import com.infynova.novaagent.ui.theme.*
 
 @Composable
 fun NovaAgentPill(
     onQuerySubmitted: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    executionResult: InstinctExecutionResult? = null,
+    onConfirmAction: () -> Unit = {},
+    onDeclineAction: () -> Unit = {}
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var promptText by remember { mutableStateOf("") }
     val traces by ActionTraceRepository.traces.collectAsState()
     val isKillSwitchActive by ActionTraceRepository.isKillSwitchActive.collectAsState()
     val haptics = rememberNovaHaptics()
+    var confirmationProgress by remember(executionResult?.taskId) { mutableFloatStateOf(0f) }
+    var confirmationTriggered by remember(executionResult?.taskId) { mutableStateOf(false) }
 
     val infiniteTransition = rememberInfiniteTransition(label = "CyanPulse")
     val borderColorAnim by infiniteTransition.animateFloat(
@@ -103,7 +112,8 @@ fun NovaAgentPill(
                 Button(
                     onClick = {
                         haptics(HapticType.KILL_SWITCH)
-                        ActionTraceRepository.setKillSwitch(!isKillSwitchActive)
+                        if (isKillSwitchActive) KillSwitchController.reset()
+                        else KillSwitchController.abortAll()
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isKillSwitchActive) PrivacyEmerald else LockdownCrimson
@@ -159,6 +169,76 @@ fun NovaAgentPill(
                     modifier = Modifier.height(50.dp)
                 ) {
                     Text("GO", color = ObsidianCanvas, fontFamily = NovaMono, fontSize = 14.sp)
+                }
+            }
+
+            executionResult?.let { result ->
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = result.message,
+                    style = NovaTypography.bodyMedium,
+                    color = if (result.requiresConfirmation) SensorAmber else AlabasterInk
+                )
+                result.memoryResults.take(3).forEach { memory ->
+                    Text(
+                        text = memory.content,
+                        style = NovaTypography.labelMedium,
+                        color = SlateMuted,
+                        maxLines = 3
+                    )
+                }
+                if (result.requiresConfirmation && result.taskId != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(GraphiteSurface)
+                                .pointerInput(result.taskId) {
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            if (size.width > 0 && !confirmationTriggered) {
+                                                confirmationProgress = (
+                                                    confirmationProgress + dragAmount / size.width
+                                                ).coerceIn(0f, 1f)
+                                            }
+                                            if (
+                                                !confirmationTriggered &&
+                                                confirmationProgress >= 0.9f
+                                            ) {
+                                                confirmationTriggered = true
+                                                confirmationProgress = 0f
+                                                onConfirmAction()
+                                            }
+                                        },
+                                        onDragEnd = { confirmationProgress = 0f },
+                                        onDragCancel = { confirmationProgress = 0f }
+                                    )
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(confirmationProgress)
+                                    .background(ElectricCyan.copy(alpha = 0.35f))
+                            )
+                            Text(
+                                text = "SLIDE TO CONFIRM",
+                                modifier = Modifier.align(Alignment.Center),
+                                style = NovaTypography.labelMedium,
+                                color = ElectricCyan
+                            )
+                        }
+                        TextButton(onClick = onDeclineAction) {
+                            Text("CANCEL", color = SlateMuted, fontFamily = NovaMono)
+                        }
+                    }
                 }
             }
 
