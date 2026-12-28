@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">NovaAgent</string>
+    <string name="accessibility_service_description">NovaOS System Intelligence &amp; Privacy Perception Engine</string>
+    <string name="voice_interaction_service_description">NovaOS Hybrid Intelligence Voice Assistant</string>
+</resources>

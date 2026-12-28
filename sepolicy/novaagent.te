@@ -1,0 +1,2 @@
+# Allow privileged system_ext apps (NovaAgent) to interact cleanly in enforcing mode
+allow priv_app sysfs:file { read open getattr };
