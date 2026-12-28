@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Privacy-Hardened Captive Portal Endpoints & Expressive UI Defaults -->
+    <string name="config_defaultCaptivePortalHttpUrl" translatable="false">http://kuketz.de</string>
+    <string name="config_defaultCaptivePortalHttpsUrl" translatable="false">https://kuketz.de</string>
+    <bool name="config_enableAutoPowerModes">true</bool>
+    <bool name="config_swipe_up_gesture_setting_available">true</bool>
+</resources>

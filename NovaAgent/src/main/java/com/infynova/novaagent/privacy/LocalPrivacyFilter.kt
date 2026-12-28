@@ -1,141 +1,162 @@
 package com.infynova.novaagent.privacy
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicLong
 import java.util.regex.Pattern
 
 data class PrivacyAuditEvent(
     val maskedText: String,
     val redactionSummary: String,
     val isLocalProcessed: Boolean = true,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val redactionCounts: Map<String, Int> = emptyMap(),
+    val eventId: Long = 0L
 )
 
 object LocalPrivacyFilter {
-    private val PHONE_PATTERN = Pattern.compile("(\\+\\d{1,3}[- ]?)?\\d{10}|\\b\\d{3}[-. ]?\\d{3}[-. ]?\\d{4}\\b")
-    private val OTP_PATTERN = Pattern.compile("\\b\\d{4,8}\\b")
-    private val UPI_PATTERN = Pattern.compile("[a-zA-Z0-9.\\-_]{2,256}@[a-zA-Z]{2,64}")
-    private val EMAIL_PATTERN = Pattern.compile("[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}")
-    private val AADHAAR_PATTERN = Pattern.compile("\\b\\d{4}\\s?\\d{4}\\s?\\d{4}\\b")
-    private val PAN_PATTERN = Pattern.compile("[A-Z]{5}[0-9]{4}[A-Z]{1}")
-    private val CREDIT_CARD_PATTERN = Pattern.compile("\\b(?:\\d[ -]*?){13,19}\\b")
+    private data class Match(
+        val start: Int,
+        val end: Int,
+        val replacement: String,
+        val category: String,
+        val priority: Int
+    )
 
+    private val eventSequence = AtomicLong()
+    private val _auditEvents = MutableStateFlow<PrivacyAuditEvent?>(null)
+    val auditEvents: StateFlow<PrivacyAuditEvent?> = _auditEvents.asStateFlow()
+
+    private val EMAIL_PATTERN = Pattern.compile(
+        "(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}(?![A-Z0-9.-])"
+    )
+    private val UPI_PATTERN = Pattern.compile(
+        "(?i)(?<![A-Z0-9._%+-])[A-Z0-9][A-Z0-9._-]{1,63}@[A-Z][A-Z0-9.-]{1,63}(?![A-Z0-9.-])"
+    )
+    private val AADHAAR_PATTERN = Pattern.compile(
+        "(?<!\\d)(?<!\\d[ -])(?:\\d{4}[ -]?){2}\\d{4}(?!\\d)(?![ -]\\d)"
+    )
+    private val PAN_PATTERN = Pattern.compile(
+        "(?i)(?<![A-Z0-9])[A-Z]{5}\\d{4}[A-Z](?![A-Z0-9])"
+    )
+    private val CARD_PATTERN = Pattern.compile(
+        "(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)"
+    )
+    private val PHONE_PATTERN = Pattern.compile(
+        "(?<![\\p{L}\\p{N}])(?:\\+\\s?(?:\\d[ .()-]{0,2}){7,14}\\d|(?:\\d[ .()-]{0,2}){9,14}\\d)(?![\\p{L}\\p{N}])"
+    )
+    private val OTP_PATTERN = Pattern.compile(
+        "(?<![\\p{L}\\p{N}./-])\\d{4,8}(?![\\p{L}\\p{N}./-])"
+    )
     fun sanitize(input: String, isPasswordNode: Boolean = false): PrivacyAuditEvent {
-        if (isPasswordNode) {
-            return PrivacyAuditEvent(
+        val event = if (isPasswordNode) {
+            PrivacyAuditEvent(
                 maskedText = "••••••••",
-                redactionSummary = "MASKED: Password field | 100% Local"
+                redactionSummary = "MASKED: Password field | On-device",
+                redactionCounts = mapOf("Password" to 1),
+                eventId = eventSequence.incrementAndGet()
             )
+        } else {
+            sanitizeText(input)
         }
+        _auditEvents.value = event
+        return event
+    }
 
-        var work = input
-        var phoneCount = 0
-        var otpCount = 0
-        var upiCount = 0
-        var emailCount = 0
-        var aadhaarCount = 0
-        var panCount = 0
-        var ccCount = 0
-
-        // Mask Aadhar
-        val aadharMatcher = AADHAAR_PATTERN.matcher(work)
-        val aadharSb = StringBuffer()
-        while (aadharMatcher.find()) {
-            aadhaarCount++
-            aadharMatcher.appendReplacement(aadharSb, "[AADHAAR_MASKED]")
+    private fun sanitizeText(input: String): PrivacyAuditEvent {
+        val matches = mutableListOf<Match>()
+        addMatches(input, CARD_PATTERN, "Card", "[CARD_MASKED]", 0, matches) { value ->
+            isValidLuhn(value.filter(Char::isDigit))
         }
-        aadharMatcher.appendTail(aadharSb)
-        work = aadharSb.toString()
-
-        // Mask PAN
-        val panMatcher = PAN_PATTERN.matcher(work)
-        val panSb = StringBuffer()
-        while (panMatcher.find()) {
-            panCount++
-            panMatcher.appendReplacement(panSb, "[PAN_MASKED]")
+        addMatches(input, AADHAAR_PATTERN, "AADHAAR", "[AADHAAR_MASKED]", 1, matches)
+        addMatches(input, PAN_PATTERN, "PAN", "[PAN_MASKED]", 2, matches)
+        addMatches(input, EMAIL_PATTERN, "Email", "[EMAIL_MASKED]", 3, matches)
+        addMatches(input, UPI_PATTERN, "UPI", "[UPI_MASKED]", 4, matches)
+        addMatches(input, PHONE_PATTERN, "Phone", "[PHONE_MASKED]", 5, matches) { value ->
+            val digits = value.filter(Char::isDigit)
+            val isInternational = value.trimStart().startsWith("+")
+            digits.length in if (isInternational) 8..15 else 10..15
         }
-        panMatcher.appendTail(panSb)
-        work = panSb.toString()
+        addMatches(input, OTP_PATTERN, "OTP", "[OTP_MASKED]", 6, matches)
 
-        // Mask Credit Cards with Luhn validation
-        val ccMatcher = CREDIT_CARD_PATTERN.matcher(work)
-        val ccSb = StringBuffer()
-        while (ccMatcher.find()) {
-            val candidate = ccMatcher.group()
-            val digitsOnly = candidate.replace(Regex("[^0-9]"), "")
-            if (digitsOnly.length in 13..19 && isValidLuhn(digitsOnly)) {
-                ccCount++
-                ccMatcher.appendReplacement(ccSb, "[CARD_MASKED]")
-            } else {
-                ccMatcher.appendReplacement(ccSb, candidate)
+        val selected = mutableListOf<Match>()
+        var endOfLastMatch = 0
+        for (match in matches.sortedWith(
+            compareBy<Match> { it.start }
+                .thenBy { it.priority }
+                .thenByDescending { it.end - it.start }
+        )) {
+            if (match.start >= endOfLastMatch) {
+                selected += match
+                endOfLastMatch = match.end
             }
         }
-        ccMatcher.appendTail(ccSb)
-        work = ccSb.toString()
 
-        // Mask UPI IDs
-        val upiMatcher = UPI_PATTERN.matcher(work)
-        val upiSb = StringBuffer()
-        while (upiMatcher.find()) {
-            upiCount++
-            upiMatcher.appendReplacement(upiSb, "[UPI_MASKED]")
+        val counts = linkedMapOf<String, Int>()
+        val maskedText = buildString(input.length) {
+            var position = 0
+            for (match in selected) {
+                append(input, position, match.start)
+                append(match.replacement)
+                position = match.end
+                counts[match.category] = (counts[match.category] ?: 0) + 1
+            }
+            append(input, position, input.length)
         }
-        upiMatcher.appendTail(upiSb)
-        work = upiSb.toString()
 
-        // Mask Emails
-        val emailMatcher = EMAIL_PATTERN.matcher(work)
-        val emailSb = StringBuffer()
-        while (emailMatcher.find()) {
-            emailCount++
-            emailMatcher.appendReplacement(emailSb, "[EMAIL_MASKED]")
-        }
-        emailMatcher.appendTail(emailSb)
-        work = emailSb.toString()
-
-        // Mask Phone Numbers
-        val phoneMatcher = PHONE_PATTERN.matcher(work)
-        val phoneSb = StringBuffer()
-        while (phoneMatcher.find()) {
-            phoneCount++
-            phoneMatcher.appendReplacement(phoneSb, "[PHONE_MASKED]")
-        }
-        phoneMatcher.appendTail(phoneSb)
-        work = phoneSb.toString()
-
-        val summaries = mutableListOf<String>()
-        if (phoneCount > 0) summaries.add("$phoneCount Phone")
-        if (otpCount > 0) summaries.add("$otpCount OTP")
-        if (upiCount > 0) summaries.add("$upiCount UPI")
-        if (emailCount > 0) summaries.add("$emailCount Email")
-        if (aadhaarCount > 0) summaries.add("$aadhaarCount Aadhaar")
-        if (panCount > 0) summaries.add("$panCount PAN")
-        if (ccCount > 0) summaries.add("$ccCount Card")
-
-        val summaryStr = if (summaries.isEmpty()) {
-            "0 PII Detected | 100% Local"
+        val summary = if (counts.isEmpty()) {
+            "0 PII Detected | On-device"
         } else {
-            "MASKED: ${summaries.joinToString(", ")} | 100% Local"
+            "MASKED: ${counts.entries.joinToString(", ") { "${it.value} ${it.key}" }} | On-device"
         }
 
         return PrivacyAuditEvent(
-            maskedText = work,
-            redactionSummary = summaryStr
+            maskedText = maskedText,
+            redactionSummary = summary,
+            redactionCounts = counts.toMap(),
+            eventId = eventSequence.incrementAndGet()
         )
     }
 
-    private fun isValidLuhn(cardNumber: String): Boolean {
-        var sum = 0
-        var alternate = false
-        for (i in cardNumber.length - 1 downTo 0) {
-            var n = cardNumber[i].toString().toIntOrNull() ?: return false
-            if (alternate) {
-                n *= 2
-                if (n > 9) {
-                    n = (n % 10) + 1
-                }
+    private fun addMatches(
+        input: String,
+        pattern: Pattern,
+        category: String,
+        replacement: String,
+        priority: Int,
+        matches: MutableList<Match>,
+        isValid: (String) -> Boolean = { true }
+    ) {
+        val matcher = pattern.matcher(input)
+        while (matcher.find()) {
+            val value = matcher.group()
+            if (isValid(value)) {
+                matches += Match(
+                    start = matcher.start(),
+                    end = matcher.end(),
+                    replacement = replacement,
+                    category = category,
+                    priority = priority
+                )
             }
-            sum += n
-            alternate = !alternate
         }
-        return (sum % 10 == 0)
+    }
+
+    private fun isValidLuhn(number: String): Boolean {
+        if (number.length !in 13..19) return false
+
+        var sum = 0
+        var doubleDigit = false
+        for (index in number.lastIndex downTo 0) {
+            var digit = number[index].digitToInt()
+            if (doubleDigit) {
+                digit *= 2
+                if (digit > 9) digit -= 9
+            }
+            sum += digit
+            doubleDigit = !doubleDigit
+        }
+        return sum % 10 == 0
     }
 }
