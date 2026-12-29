@@ -2,6 +2,7 @@ package com.infynova.novaagent.triage
 
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.infynova.novaagent.privacy.LocalPrivacyFilter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,8 +46,12 @@ class NovaNotificationTriage : NotificationListenerService() {
         val active = activeNotifications ?: return
         val triaged = active.map { sbn ->
             val extras = sbn.notification.extras
-            val title = extras.getString(android.app.Notification.EXTRA_TITLE) ?: "Notification"
-            val text = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() ?: ""
+            val title = LocalPrivacyFilter.sanitize(
+                extras.getString(android.app.Notification.EXTRA_TITLE) ?: "Notification"
+            ).maskedText
+            val text = LocalPrivacyFilter.sanitize(
+                extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+            ).maskedText
             val categoryStr = sbn.notification.category
 
             val cat = when {
