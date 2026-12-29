@@ -3,7 +3,7 @@ package com.infynova.novaagent.power
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.ContentResolver
-import android.content.Context
+import android.content.Context<
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.NetworkPolicyManager

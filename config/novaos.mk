@@ -33,3 +33,5 @@ PRODUCT_DEFAULT_DEV_CERTIFICATE := vendor/novaos/keys/releasekey
 
 BOARD_VENDOR_SEPOLICY_DIRS += vendor/novaos/sepolicy
 PRODUCT_PACKAGE_OVERLAYS += vendor/novaos/overlay/common
+
+PRODUCT_PACKAGES += NovaAgent

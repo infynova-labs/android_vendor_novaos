@@ -69,6 +69,72 @@ class NovaBharatModeController(context: Context) : BharatModeController, Closeab
         }
     }
 
+    suspend fun restoreAfterBoot(): BharatModeOperationResult? = operationMutex.withLock {
+        if (!preferences.getBoolean(KEY_MODE_ENABLED, false)) return@withLock null
+
+        val vpnConsent = try {
+            VpnService.prepare(appContext)
+        } catch (error: SecurityException) {
+            val message = "Bharat Mode could not verify VPN authorization after boot."
+            refreshStatus(message)
+            return@withLock BharatModeOperationResult(false, message = message)
+        }
+        if (vpnConsent != null) {
+            val result = disableBharatMode()
+            val message = if (result.success) {
+                "VPN authorization was revoked. Bharat Mode was disabled and prior settings were restored."
+            } else {
+                "VPN authorization was revoked. Bharat Mode could not fully restore prior settings: ${result.message}"
+            }
+            refreshStatus(message)
+            return@withLock result.copy(message = message)
+        }
+
+        when (TrackerVpnStatusBus.status.value.state) {
+            TrackerVpnState.RUNNING -> {
+                refreshStatus()
+                return@withLock if (_status.value.enabled) {
+                    BharatModeOperationResult(
+                        true,
+                        message = "Bharat Mode was already active after boot."
+                    )
+                } else {
+                    val message = "The VPN is running, but Bharat Mode settings are only partially active."
+                    refreshStatus(message)
+                    BharatModeOperationResult(false, message = message)
+                }
+            }
+            TrackerVpnState.STARTING -> {
+                return@withLock BharatModeOperationResult(
+                    true,
+                    message = "Bharat Mode VPN startup is already in progress."
+                )
+            }
+            TrackerVpnState.STOPPED,
+            TrackerVpnState.ERROR -> Unit
+        }
+
+        return@withLock try {
+            KillSwitchController.checkActive()
+            startVpnService()
+            BharatModeOperationResult(
+                true,
+                message = "Bharat Mode VPN restart requested after boot; active status will update when verified."
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: SecurityException) {
+            val message = "Android denied restarting the Bharat Mode VPN after boot."
+            refreshStatus(message)
+            BharatModeOperationResult(false, message = message)
+        } catch (error: IllegalStateException) {
+            val message = "Bharat Mode VPN could not restart after boot: " +
+                (error.message ?: "Android rejected the service start.")
+            refreshStatus(message)
+            BharatModeOperationResult(false, message = message)
+        }
+    }
+
     override fun close() {
         controllerScope.cancel()
     }

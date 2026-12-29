@@ -87,7 +87,7 @@ object SensitiveSurfaceGuard {
         "(?i)\\b(upi|bank(?:ing)?|payment|pay(?:\\s+now)?|payee|transaction|otp|" +
             "one[ -]?time password|verification code|security code|verify|" +
             "password|passcode|pin|delete|erase|remove|wipe|format)\\b|" +
-            "\\[REDACTED_(?:OTP|UPI|CARD|AADHAAR|PAN)\\]|" +
+            "\\[REDACTED_(?:OTP|UPI|CARD|AADHAAR|PAN|PASSWORD|PIN)\\]|" +
             "भुगतान|बैंक|पासवर्ड|ओटीपी|मिटा|हटाओ"
     )
     private val sensitivePackageMarkers = listOf(

@@ -211,7 +211,7 @@ fun NovaIntentCanvas(
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = "${privacyStats.trackersBlocked} TRACKERS BLOCKED • " +
-                                    "${privacyStats.cloudBytesSaved} SENSITIVE BYTES KEPT LOCAL",
+                                    "${privacyStats.sensitiveBytesKeptLocal} SENSITIVE BYTES KEPT LOCAL",
                                 style = NovaTypography.bodyMedium,
                                 color = AlabasterInk
                             )

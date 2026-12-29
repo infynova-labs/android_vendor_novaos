@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class PrivacyStats(
     val totalPiiMasked: Long = 0L,
-    val cloudBytesSaved: Long = 0L,
+    val sensitiveBytesKeptLocal: Long = 0L,
     val trackersBlocked: Long = 0L
 )
 
@@ -72,6 +72,16 @@ object LocalPrivacyFilter {
     private val OTP_PATTERN = Pattern.compile(
         "(?<![\\p{L}\\p{N}./-])\\d{4,8}(?![\\p{L}\\p{N}./-])"
     )
+    private val PASSWORD_VALUE_PATTERN = Pattern.compile(
+        "(?i)(?<![A-Z0-9])(?:password|passcode|pwd|secret(?:\\s+key)?)\\b" +
+            "\\s*(?:[:=]|\\bis\\b)\\s*\\S+"
+    )
+    private val PIN_VALUE_PATTERN = Pattern.compile(
+        "(?i)(?<![A-Z0-9])pin\\b\\s*(?:[:=]|\\bis\\b)\\s*\\S+"
+    )
+    private val LABELED_OTP_PATTERN = Pattern.compile(
+        "(?i)(?<![A-Z0-9])otp\\b\\s*(?:[:=]|\\bis\\b)\\s*\\S+"
+    )
 
     fun initialize(context: Context) {
         synchronized(lock) {
@@ -82,7 +92,7 @@ object LocalPrivacyFilter {
             val store = preferences ?: return
             _stats.value = PrivacyStats(
                 totalPiiMasked = store.getLong(KEY_TOTAL_PII_MASKED, 0L),
-                cloudBytesSaved = store.getLong(KEY_CLOUD_BYTES_SAVED, 0L),
+                sensitiveBytesKeptLocal = store.getLong(KEY_SENSITIVE_BYTES_KEPT_LOCAL, 0L),
                 trackersBlocked = store.getLong(KEY_TRACKERS_BLOCKED, 0L)
             )
         }
@@ -142,11 +152,14 @@ object LocalPrivacyFilter {
         addMatches(input, AADHAAR_PATTERN, CATEGORY_AADHAAR, REDACTED_AADHAAR, 2, matches)
         addMatches(input, PAN_PATTERN, CATEGORY_PAN, REDACTED_PAN, 3, matches)
         addMatches(input, EMAIL_PATTERN, CATEGORY_EMAIL, REDACTED_EMAIL, 4, matches)
-        addMatches(input, PHONE_PATTERN, CATEGORY_PHONE, REDACTED_PHONE, 5, matches) { value ->
+        addMatches(input, PASSWORD_VALUE_PATTERN, CATEGORY_PASSWORD, REDACTED_PASSWORD, 5, matches)
+        addMatches(input, PIN_VALUE_PATTERN, CATEGORY_PIN, REDACTED_PIN, 6, matches)
+        addMatches(input, LABELED_OTP_PATTERN, CATEGORY_OTP, REDACTED_OTP, 7, matches)
+        addMatches(input, PHONE_PATTERN, CATEGORY_PHONE, REDACTED_PHONE, 8, matches) { value ->
             val digits = value.filter(Char::isDigit)
             if (value.trimStart().startsWith("+")) digits.length in 8..15 else digits.length == 10
         }
-        addMatches(input, OTP_PATTERN, CATEGORY_OTP, REDACTED_OTP, 6, matches)
+        addMatches(input, OTP_PATTERN, CATEGORY_OTP, REDACTED_OTP, 9, matches)
 
         val selected = mutableListOf<Match>()
         var endOfLastMatch = 0
@@ -222,12 +235,15 @@ object LocalPrivacyFilter {
             val current = _stats.value
             val updated = current.copy(
                 totalPiiMasked = saturatingAdd(current.totalPiiMasked, maskedCount.toLong()),
-                cloudBytesSaved = saturatingAdd(current.cloudBytesSaved, maskedBytes)
+                sensitiveBytesKeptLocal = saturatingAdd(
+                    current.sensitiveBytesKeptLocal,
+                    maskedBytes
+                )
             )
             _stats.value = updated
             preferences?.edit()
                 ?.putLong(KEY_TOTAL_PII_MASKED, updated.totalPiiMasked)
-                ?.putLong(KEY_CLOUD_BYTES_SAVED, updated.cloudBytesSaved)
+                ?.putLong(KEY_SENSITIVE_BYTES_KEPT_LOCAL, updated.sensitiveBytesKeptLocal)
                 ?.apply()
         }
     }
@@ -253,7 +269,8 @@ object LocalPrivacyFilter {
 
     private const val PREFERENCES_NAME = "instinct_privacy_stats"
     private const val KEY_TOTAL_PII_MASKED = "total_pii_masked"
-    private const val KEY_CLOUD_BYTES_SAVED = "cloud_bytes_saved"
+    // Keep the existing key so telemetry survives upgrades.
+    private const val KEY_SENSITIVE_BYTES_KEPT_LOCAL = "cloud_bytes_saved"
     private const val KEY_TRACKERS_BLOCKED = "trackers_blocked"
 
     private const val CATEGORY_AADHAAR = "AADHAAR"
@@ -262,6 +279,7 @@ object LocalPrivacyFilter {
     private const val CATEGORY_OTP = "OTP"
     private const val CATEGORY_PAN = "PAN"
     private const val CATEGORY_PASSWORD = "PASSWORD"
+    private const val CATEGORY_PIN = "PIN"
     private const val CATEGORY_PHONE = "PHONE"
     private const val CATEGORY_UPI = "UPI"
 
@@ -271,6 +289,7 @@ object LocalPrivacyFilter {
     private const val REDACTED_OTP = "[REDACTED_OTP]"
     private const val REDACTED_PAN = "[REDACTED_PAN]"
     private const val REDACTED_PASSWORD = "[REDACTED_PASSWORD]"
+    private const val REDACTED_PIN = "[REDACTED_PIN]"
     private const val REDACTED_PHONE = "[REDACTED_PHONE]"
     private const val REDACTED_UPI = "[REDACTED_UPI]"
 }

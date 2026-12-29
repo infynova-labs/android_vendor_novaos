@@ -126,7 +126,7 @@ fun NovaSettingsHubScreen(
                 color = ElectricCyan
             )
             Text(
-                "CLOUD BYTES SAVED  ·  ${privacyStats.cloudBytesSaved}  ·  " +
+                "LOCAL PII BYTES SCRUBBED  ·  ${privacyStats.sensitiveBytesKeptLocal}  ·  " +
                     "TRACKER REQUESTS BLOCKED  ·  ${privacyStats.trackersBlocked}",
                 style = NovaTypography.labelSmall,
                 color = SlateMuted

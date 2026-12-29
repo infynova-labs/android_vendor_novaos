@@ -199,6 +199,7 @@ class TransparentMemoryVault(context: Context) {
     }
 
     suspend fun wipeAllMemory() = withContext(Dispatchers.IO) {
+        loadFinished.await()
         fileLock.withLock {
             if (temporaryFile.exists() && !temporaryFile.delete()) {
                 throw IOException("Could not remove the incomplete memory-store file.")
