@@ -16,6 +16,7 @@
         <font weight="700" style="normal">JetBrainsMono-Bold.ttf</font>
     </family>
     <alias name="NovaSans" to="sans-serif"/>
+    <alias name="NovaMono" to="monospace"/>
     <alias name="Inter" to="sans-serif"/>
     <alias name="JetBrainsMono" to="monospace"/>
 </fonts-modification>
