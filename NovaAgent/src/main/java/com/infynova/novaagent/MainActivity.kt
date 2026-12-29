@@ -3,10 +3,8 @@ package com.infynova.novaagent
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,14 +15,18 @@ import androidx.compose.runtime.setValue
 import com.infynova.novaagent.core.InstinctStateBus
 import com.infynova.novaagent.core.InstinctTaskState
 import com.infynova.novaagent.core.KillSwitchController
+import com.infynova.novaagent.dialer.NovaInCallService
+import com.infynova.novaagent.perception.RealVoiceAndOcrEngine
 import java.io.Closeable
 import com.infynova.novaagent.ui.launcher.NovaOSNavigationHost
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private var resumeGeneration by mutableIntStateOf(0)
-    private var speechRecognizer: SpeechRecognizer? = null
+    private var voiceAndOcrEngine: RealVoiceAndOcrEngine? = null
     private var voiceResultCallback: ((String) -> Unit)? = null
+    private var pendingSpeechLanguage = "en-IN"
+    private var openCallMonitor by mutableStateOf(false)
+    private var initialDialNumber by mutableStateOf("")
     private var killSwitchRegistration: Closeable? = null
 
     private val audioPermissionRequest = registerForActivityResult(
@@ -41,20 +43,33 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openCallMonitor = isCallMonitorIntent(intent)
+        initialDialNumber = intent?.data?.schemeSpecificPart.orEmpty()
+        updateLockscreenVisibility(openCallMonitor)
+        voiceAndOcrEngine = RealVoiceAndOcrEngine(this, applicationContext)
         killSwitchRegistration = KillSwitchController.registerAbortHandler("Home speech recognition") {
             runOnUiThread {
-                speechRecognizer?.cancel()
-                speechRecognizer?.destroy()
-                speechRecognizer = null
+                voiceAndOcrEngine?.cancelListening()
                 voiceResultCallback = null
             }
         }
         setContent {
             NovaOSNavigationHost(
                 onVoiceInput = ::requestVoiceInput,
-                refreshGeneration = resumeGeneration
+                voiceAndOcrEngine = requireNotNull(voiceAndOcrEngine),
+                refreshGeneration = resumeGeneration,
+                openCallMonitor = openCallMonitor,
+                initialDialNumber = initialDialNumber
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openCallMonitor = isCallMonitorIntent(intent)
+        initialDialNumber = intent.data?.schemeSpecificPart.orEmpty()
+        updateLockscreenVisibility(openCallMonitor)
     }
 
     override fun onResume() {
@@ -62,18 +77,10 @@ class MainActivity : ComponentActivity() {
         resumeGeneration++
     }
 
-    private fun requestVoiceInput(onResult: (String) -> Unit) {
+    private fun requestVoiceInput(languageTag: String, onResult: (String) -> Unit) {
+        require(languageTag in RealVoiceAndOcrEngine.SUPPORTED_SPEECH_LANGUAGES)
+        pendingSpeechLanguage = languageTag
         voiceResultCallback = onResult
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            voiceResultCallback = null
-            setReadyState()
-            Toast.makeText(
-                this,
-                "On-device speech recognition is unavailable. Use text input or install an offline language model.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             beginSpeechRecognition()
         } else {
@@ -88,95 +95,20 @@ class MainActivity : ComponentActivity() {
             return
         }
         val callback = voiceResultCallback ?: return
-        try {
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        InstinctStateBus.setTaskState(InstinctTaskState.LISTENING)
-                    }
-
-                    override fun onBeginningOfSpeech() {
-                        InstinctStateBus.setTaskState(InstinctTaskState.LISTENING)
-                    }
-
-                    override fun onEndOfSpeech() {
-                        InstinctStateBus.setTaskState(InstinctTaskState.THINKING)
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        speechRecognizer?.destroy()
-                        speechRecognizer = null
-                        voiceResultCallback = null
-                        if (KillSwitchController.isActive.value) {
-                            InstinctStateBus.setTaskState(InstinctTaskState.PAUSED)
-                            return
-                        }
-                        val recognized = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                        if (recognized.isNullOrBlank()) {
-                            setReadyState()
-                            Toast.makeText(
-                                this@MainActivity,
-                                "No speech was recognized.",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            InstinctStateBus.setTaskState(InstinctTaskState.THINKING)
-                            callback(recognized)
-                        }
-                    }
-
-                    override fun onError(error: Int) {
-                        speechRecognizer?.destroy()
-                        speechRecognizer = null
-                        voiceResultCallback = null
-                        setReadyState()
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Speech recognition stopped (code $error).",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
-                    override fun onRmsChanged(rmsdB: Float) = Unit
-                    override fun onBufferReceived(buffer: ByteArray?) = Unit
-                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                    override fun onPartialResults(partialResults: Bundle?) = Unit
-                })
+        voiceAndOcrEngine?.startListening(
+            languageTag = pendingSpeechLanguage,
+            onResult = {
+                voiceResultCallback = null
+                callback(it)
+            },
+            onError = { message ->
+                voiceResultCallback = null
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            }
-            InstinctStateBus.setTaskState(InstinctTaskState.LISTENING)
-            speechRecognizer?.startListening(intent)
-        } catch (error: SecurityException) {
-            speechRecognizer?.destroy()
-            speechRecognizer = null
+        ) ?: run {
             voiceResultCallback = null
             setReadyState()
-            Toast.makeText(this, "Android denied microphone access.", Toast.LENGTH_LONG).show()
-        } catch (error: IllegalStateException) {
-            speechRecognizer?.destroy()
-            speechRecognizer = null
-            voiceResultCallback = null
-            setReadyState()
-            Toast.makeText(
-                this,
-                "Speech recognition could not start: ${error.message ?: "service unavailable."}",
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, "Voice engine is unavailable.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -187,10 +119,20 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun isCallMonitorIntent(intent: Intent?): Boolean =
+        intent?.action == NovaInCallService.ACTION_SHOW_CALL ||
+            intent?.action == Intent.ACTION_DIAL
+
+    private fun updateLockscreenVisibility(visible: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(visible)
+            setTurnScreenOn(visible)
+        }
+    }
+
     override fun onDestroy() {
-        speechRecognizer?.cancel()
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        voiceAndOcrEngine?.cancelListening()
+        voiceAndOcrEngine = null
         voiceResultCallback = null
         killSwitchRegistration?.close()
         killSwitchRegistration = null

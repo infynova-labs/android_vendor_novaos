@@ -1,3 +1,10 @@
+android_library_import {
+    name: "novaos_tess_two",
+    aars: ["prebuilt/tesseract/tess-two-9.1.0.aar"],
+    sdk_version: "current",
+    min_sdk_version: "23",
+}
+
 android_app {
     name: "NovaAgent",
     srcs: ["src/main/java/**/*.kt"],
@@ -6,6 +13,8 @@ android_app {
     platform_apis: true,
     certificate: "platform",
     privileged: true,
+    use_embedded_native_libs: true,
+    asset_dirs: ["src/main/assets"],
     optimize: {
         proguard_flags_files: ["proguard-rules.pro"],
     },
@@ -13,11 +22,17 @@ android_app {
         "androidx.core_core-ktx",
         "androidx.appcompat_appcompat",
         "androidx.activity_activity-compose",
+        "androidx.camera_camera-core",
+        "androidx.camera_camera-camera2",
+        "androidx.camera_camera-lifecycle",
         "androidx.compose.material3_material3",
         "androidx.compose.ui_ui",
         "androidx.compose.ui_ui-tooling-preview",
+        "androidx.exifinterface_exifinterface",
         "androidx.lifecycle_lifecycle-runtime-ktx",
+        "androidx.lifecycle_lifecycle-runtime-compose",
         "androidx.lifecycle_lifecycle-viewmodel-ktx",
+        "novaos_tess_two",
     ],
     kotlincflags: ["-jvm-target 17"],
 }

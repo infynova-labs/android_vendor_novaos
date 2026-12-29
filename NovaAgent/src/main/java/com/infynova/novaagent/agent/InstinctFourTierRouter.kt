@@ -169,6 +169,7 @@ class InstinctFourTierRouter(
 
     private val appContext = context.applicationContext
     private val parser = MultilingualIntentParser()
+    private val appShortcutsEngine by lazy { AppShortcutsAndNotificationEngine(appContext) }
     private val taskMutex = Mutex()
     private val pendingAction = AtomicReference<PendingAction?>(null)
     private val killSwitchRegistration = KillSwitchController.registerAbortHandler(
@@ -412,6 +413,10 @@ class InstinctFourTierRouter(
             IntentAction.SEARCH_MEMORY -> {
                 onTierSelected(InstinctTier.TIER_2_TYPED_ACTION)
                 searchMemory(taskId, intent)
+            }
+            IntentAction.LAUNCH_APP_SHORTCUT -> {
+                onTierSelected(InstinctTier.TIER_2_TYPED_ACTION)
+                launchAppShortcut(taskId, intent)
             }
             IntentAction.SUMMARIZE_NOTIFICATIONS -> {
                 onTierSelected(InstinctTier.TIER_1_SYSTEM)
@@ -762,6 +767,29 @@ class InstinctFourTierRouter(
         KillSwitchController.checkActive()
         if (memoryVault.status.value != MemoryVaultStatus.READY) {
             return failTask(taskId, InstinctTier.TIER_2_TYPED_ACTION, "Local memory is not ready.")
+        }
+
+        private fun launchAppShortcut(
+            taskId: String,
+            intent: ParsedIntent
+        ): InstinctExecutionResult {
+            val query = intent.target?.takeIf(String::isNotBlank)
+                ?: return failTask(
+                    taskId,
+                    InstinctTier.TIER_2_TYPED_ACTION,
+                    "Name the app shortcut you want to open."
+                )
+            val launchResult = appShortcutsEngine.launchMatchingShortcut(query)
+            return if (launchResult.launched) {
+                completeTask(
+                    taskId,
+                    InstinctTier.TIER_2_TYPED_ACTION,
+                    launchResult.message,
+                    permission = Manifest.permission.QUERY_ALL_PACKAGES
+                )
+            } else {
+                failTask(taskId, InstinctTier.TIER_2_TYPED_ACTION, launchResult.message)
+            }
         }
         val matches = memoryVault.searchMemories(intent.payload.orEmpty())
         return completeTask(

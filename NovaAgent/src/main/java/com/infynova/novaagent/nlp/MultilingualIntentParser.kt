@@ -29,6 +29,7 @@ enum class IntentAction {
     SET_TIMER,
     PREPARE_MESSAGE,
     LOOKUP_CONTACT,
+    LAUNCH_APP_SHORTCUT,
     CREATE_CALENDAR_EVENT,
     NAVIGATE,
     REMEMBER,
@@ -72,6 +73,7 @@ class MultilingualIntentParser {
         parseCommunication(input, normalized)?.let { return it }
         parseContactLookup(input, normalized)?.let { return it }
         parseNavigation(input, normalized)?.let { return it }
+        parseAppShortcut(input, normalized)?.let { return it }
         return unmatched(target = input)
     }
 
@@ -223,6 +225,19 @@ class MultilingualIntentParser {
         return null
     }
 
+    private fun parseAppShortcut(original: String, normalized: String): ParsedIntent? {
+        val match = APP_SHORTCUT_COMMAND.find(normalized) ?: return null
+        val target = original.substring(match.range.last + 1).trim()
+            .replaceFirst(OPTIONAL_APP_PREFIX, "")
+            .trim()
+        if (target.isBlank()) return null
+        return ParsedIntent(
+            category = IntentCategory.GENERAL,
+            action = IntentAction.LAUNCH_APP_SHORTCUT,
+            target = target
+        )
+    }
+
     private fun parseMemory(original: String, normalized: String): ParsedIntent? {
         if (containsAny(normalized, "remember", "yaad rakh", "याद रख")) {
             val content = original.substringAfterMatch(REMEMBER_PREFIX)?.trim().orEmpty()
@@ -340,6 +355,8 @@ class MultilingualIntentParser {
 
     companion object {
         private val WHITESPACE = Regex("\\s+")
+        private val APP_SHORTCUT_COMMAND = Regex("^(?:open|launch|start|run)\\s+")
+        private val OPTIONAL_APP_PREFIX = Regex("(?i)^app\\s+")
         private val PERCENTAGE = Regex("(?:to\\s*)?(\\d{1,3})\\s*(?:%|percent|प्रतिशत)")
         private val TIMER_DURATION = Regex(
             "(\\d{1,4})\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|सेकंड|मिनट|घंटे?)"

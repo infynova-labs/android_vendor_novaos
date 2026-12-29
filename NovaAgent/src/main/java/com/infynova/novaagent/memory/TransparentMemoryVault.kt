@@ -53,6 +53,12 @@ data class MemoryItem(
     val tags: List<String> = emptyList()
 )
 
+data class MemoryDraft(
+    val kind: MemoryKind,
+    val content: String,
+    val tags: List<String> = emptyList()
+)
+
 class TransparentMemoryVault(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -92,7 +98,43 @@ class TransparentMemoryVault(context: Context) {
         kind: MemoryKind,
         content: String,
         tags: List<String> = emptyList()
-    ): MemoryItem = withContext(Dispatchers.IO) {
+    ): MemoryItem = addMemories(listOf(MemoryDraft(kind, content, tags))).single()
+
+    suspend fun addMemories(drafts: List<MemoryDraft>): List<MemoryItem> =
+        withContext(Dispatchers.IO) {
+            require(drafts.isNotEmpty()) { "At least one memory item is required." }
+            val items = drafts.map { draft ->
+                require(draft.content.isNotBlank()) { "Memory content cannot be blank." }
+                val sanitizedContent = LocalPrivacyFilter.sanitize(draft.content).maskedText
+                val sanitizedTags = draft.tags
+                    .asSequence()
+                    .map { LocalPrivacyFilter.sanitize(it).maskedText.trim() }
+                    .filter(String::isNotEmpty)
+                    .distinct()
+                    .take(MAX_TAGS)
+                    .toList()
+                MemoryItem(
+                    id = java.util.UUID.randomUUID().toString(),
+                    kind = draft.kind,
+                    content = sanitizedContent,
+                    createdAt = System.currentTimeMillis(),
+                    tags = sanitizedTags
+                )
+            }
+            fileLock.withLock {
+                ensureReady()
+                val updated = _allMemories.value + items
+                writeStore(updated)
+                _allMemories.value = immutableMemories(updated)
+            }
+            immutableMemories(items)
+        }
+
+    suspend fun updateMemory(
+        id: String,
+        content: String,
+        tags: List<String>
+    ): MemoryItem? = withContext(Dispatchers.IO) {
         require(content.isNotBlank()) { "Memory content cannot be blank." }
         val sanitizedContent = LocalPrivacyFilter.sanitize(content).maskedText
         val sanitizedTags = tags
@@ -102,20 +144,21 @@ class TransparentMemoryVault(context: Context) {
             .distinct()
             .take(MAX_TAGS)
             .toList()
-        val item = MemoryItem(
-            id = java.util.UUID.randomUUID().toString(),
-            kind = kind,
-            content = sanitizedContent,
-            createdAt = System.currentTimeMillis(),
-            tags = sanitizedTags
-        )
         fileLock.withLock {
             ensureReady()
-            val updated = _allMemories.value + item
+            val current = _allMemories.value
+            val existing = current.firstOrNull { it.id == id } ?: return@withLock null
+            val updatedItem = existing.copy(
+                content = sanitizedContent,
+                tags = sanitizedTags
+            )
+            val updated = current.map { item ->
+                if (item.id == id) updatedItem else item
+            }
             writeStore(updated)
             _allMemories.value = immutableMemories(updated)
+            updatedItem
         }
-        item
     }
 
     fun searchMemories(query: String): List<MemoryItem> {

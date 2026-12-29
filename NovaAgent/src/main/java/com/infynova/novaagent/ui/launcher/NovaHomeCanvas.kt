@@ -9,6 +9,7 @@ import android.os.BatteryManager
 import android.provider.Settings
 import android.content.IntentFilter
 import android.content.BroadcastReceiver
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -41,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,14 +73,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.infynova.novaagent.NovaAgentApplication
+import com.infynova.novaagent.agent.NotificationReplyAction
+import com.infynova.novaagent.agent.SensitiveSurfaceGuard
 import com.infynova.novaagent.agent.InstinctExecutionResult
 import com.infynova.novaagent.core.InstinctStateBus
 import com.infynova.novaagent.core.InstinctTaskState
 import com.infynova.novaagent.memory.MemoryItem
 import com.infynova.novaagent.memory.MemoryKind
 import com.infynova.novaagent.perception.ActionTraceRepository
+import com.infynova.novaagent.perception.VoiceInputHandler
 import com.infynova.novaagent.privacy.LocalPrivacyFilter
 import com.infynova.novaagent.triage.NotificationCategory
+import com.infynova.novaagent.triage.TriagedNotification
 import com.infynova.novaagent.triage.NotificationTriageRepository
 import com.infynova.novaagent.ui.theme.AlabasterInk
 import com.infynova.novaagent.ui.theme.CarbonElevated
@@ -99,12 +105,13 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun NovaHomeCanvas(
-    onVoiceInput: ((String) -> Unit) -> Unit,
+    onVoiceInput: VoiceInputHandler,
     modifier: Modifier = Modifier,
     refreshGeneration: Int = 0,
     onOpenCaptureSpace: () -> Unit = {},
     onOpenReceipts: () -> Unit = {},
-    onOpenAbout: () -> Unit = {}
+    onOpenAbout: () -> Unit = {},
+    commuteMode: Boolean = false
 ) {
     val context = LocalContext.current
     val application = remember { context.applicationContext as NovaAgentApplication }
@@ -112,12 +119,17 @@ fun NovaHomeCanvas(
     val coroutineScope = rememberCoroutineScope()
     val taskState by InstinctStateBus.taskState.collectAsState()
     val receipts by InstinctStateBus.receipts.collectAsState()
+    val partialTranscript by InstinctStateBus.partialTranscript.collectAsState()
+    val audioRmsDb by InstinctStateBus.audioRmsDb.collectAsState()
     val privacyStats by LocalPrivacyFilter.stats.collectAsState()
     val bharatStatus by application.bharatModeController.status.collectAsState()
     val notifications by NotificationTriageRepository.notifications.collectAsState()
     val isKillSwitchActive by ActionTraceRepository.isKillSwitchActive.collectAsState()
     val haptics = rememberNovaHaptics()
     var command by remember { mutableStateOf("") }
+    var speechLanguageTag by remember {
+        mutableStateOf(if (Locale.getDefault().language == "hi") "hi-IN" else "en-IN")
+    }
     var executionResult by remember { mutableStateOf<InstinctExecutionResult?>(null) }
     var currentTime by remember { mutableStateOf(Date()) }
     var batteryPercent by remember { mutableStateOf<Int?>(null) }
@@ -126,6 +138,9 @@ fun NovaHomeCanvas(
     var installedApps by remember { mutableStateOf<List<ResolveInfo>>(emptyList()) }
     var drawerError by remember { mutableStateOf<String?>(null) }
     var briefError by remember { mutableStateOf<String?>(null) }
+    var notificationReplyStatus by remember { mutableStateOf<String?>(null) }
+    var showCommuteReplyDialog by remember { mutableStateOf(false) }
+    var commuteReplyStatus by remember { mutableStateOf<String?>(null) }
     val notificationAccessGranted = remember(refreshGeneration) {
         context.getSystemService(NotificationManager::class.java)
             ?.isNotificationListenerAccessGranted(
@@ -213,12 +228,19 @@ fun NovaHomeCanvas(
                 Text(
                     text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(currentTime),
                     style = NovaTypography.displayLarge.copy(
-                        fontSize = 58.sp,
-                        lineHeight = 62.sp,
+                        fontSize = if (commuteMode) 68.sp else 58.sp,
+                        lineHeight = if (commuteMode) 72.sp else 62.sp,
                         fontFeatureSettings = "tnum"
                     ),
                     color = AlabasterInk
                 )
+                if (commuteMode) {
+                    Text(
+                        "COMMUTE MODE  ·  VOICE FIRST",
+                        style = NovaTypography.labelMedium,
+                        color = ElectricCyan
+                    )
+                }
                 Text(
                     text = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault())
                         .format(currentTime)
@@ -241,7 +263,11 @@ fun NovaHomeCanvas(
                 command = command,
                 onCommandChange = { command = it },
                 taskState = taskState,
+                partialTranscript = partialTranscript,
+                audioRmsDb = audioRmsDb,
+                speechLanguageTag = speechLanguageTag,
                 enabled = !isKillSwitchActive,
+                onSpeechLanguageChange = { speechLanguageTag = it },
                 onSubmit = {
                     val submitted = command
                     command = ""
@@ -249,11 +275,12 @@ fun NovaHomeCanvas(
                 },
                 onMic = {
                     haptics(HapticType.SUBTLE_TICK)
-                    onVoiceInput { recognized ->
+                    onVoiceInput(speechLanguageTag) { recognized ->
                         command = recognized
                         submitCommand(recognized)
                     }
                 },
+                commuteMode = commuteMode,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
             )
 
@@ -264,6 +291,21 @@ fun NovaHomeCanvas(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (commuteMode) {
+                    item(key = "commute-assist") {
+                        CommuteAssistCard(
+                            replyStatus = commuteReplyStatus,
+                            onVoiceCommand = {
+                                haptics(HapticType.SUBTLE_TICK)
+                                onVoiceInput(speechLanguageTag) { recognized ->
+                                    command = recognized
+                                    submitCommand(recognized)
+                                }
+                            },
+                            onPrepareReply = { showCommuteReplyDialog = true }
+                        )
+                    }
+                }
                 if (showSafetyGate) {
                     item(key = "safety-gate") {
                         SafetyGateCard(
@@ -303,8 +345,26 @@ fun NovaHomeCanvas(
                                 it.category == NotificationCategory.NEEDS_ACTION ||
                                     it.category == NotificationCategory.PEOPLE
                             }
-                            .take(2)
-                            .map { item -> "${item.title}: ${item.text}" },
+                            .take(2),
+                        notificationSummary = buildNotificationSummary(
+                            notifications = notifications,
+                            needsAction = needsAction,
+                            people = people
+                        ),
+                        onQuickReply = { action, reply ->
+                            try {
+                                application.appShortcutsAndNotificationEngine
+                                    .sendNotificationReply(action, reply)
+                                notificationReplyStatus = "Quick reply sent by ${action.packageName}."
+                                true
+                            } catch (error: Exception) {
+                                notificationReplyStatus =
+                                    "Quick reply was not sent: ${error.message ?: "notification action unavailable."}"
+                                false
+                            }
+                        },
+                        quickReplyStatus = notificationReplyStatus,
+                        quickRepliesEnabled = !isKillSwitchActive,
                         notificationAccessGranted = notificationAccessGranted,
                         accessError = briefError,
                         onEnableNotificationAccess = {
@@ -408,6 +468,82 @@ fun NovaHomeCanvas(
                 }
             )
         }
+
+        if (showCommuteReplyDialog) {
+            AlertDialog(
+                onDismissRequest = { showCommuteReplyDialog = false },
+                title = { Text("Prepare a reply?", color = AlabasterInk) },
+                text = {
+                    Text(
+                        "NovaOS will open WhatsApp with a short reply prefilled. It will not send anything; review and send it yourself. Use only when safely parked or hands-free where legal.",
+                        color = SlateMuted
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showCommuteReplyDialog = false
+                        try {
+                            val text = "I'm driving right now. I'll get back to you soon."
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://wa.me/?text=${Uri.encode(text)}")
+                                )
+                            )
+                            commuteReplyStatus = "WhatsApp opened. Review and send the reply yourself."
+                        } catch (error: ActivityNotFoundException) {
+                            commuteReplyStatus = "No app can open the WhatsApp reply link."
+                        } catch (error: SecurityException) {
+                            commuteReplyStatus = "Android denied opening the WhatsApp reply link."
+                        }
+                    }) {
+                        Text("OPEN WHATSAPP", color = ElectricCyan)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCommuteReplyDialog = false }) {
+                        Text("CANCEL", color = SlateMuted)
+                    }
+                },
+                containerColor = CarbonElevated
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommuteAssistCard(
+    replyStatus: String?,
+    onVoiceCommand: () -> Unit,
+    onPrepareReply: () -> Unit
+) {
+    SectionCard(title = "COMMUTE ASSIST", accent = ElectricCyan, border = 1.5.dp) {
+        Text(
+            "Hands-free voice controls are enlarged. Never read or operate the screen while driving.",
+            style = NovaTypography.bodyMedium,
+            color = AlabasterInk
+        )
+        Button(
+            onClick = onVoiceCommand,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(vertical = 16.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan)
+        ) {
+            Text("TAP TO SPEAK", style = NovaTypography.titleMedium, color = ObsidianCanvas)
+        }
+        Button(
+            onClick = onPrepareReply,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CarbonElevated,
+                contentColor = AlabasterInk
+            )
+        ) {
+            Text("PREPARE WHATSAPP REPLY")
+        }
+        replyStatus?.let {
+            Text(it, style = NovaTypography.bodySmall, color = SlateMuted)
+        }
     }
 }
 
@@ -416,9 +552,14 @@ private fun CommandBar(
     command: String,
     onCommandChange: (String) -> Unit,
     taskState: InstinctTaskState,
+    partialTranscript: String,
+    audioRmsDb: Float,
+    speechLanguageTag: String,
     enabled: Boolean,
+    onSpeechLanguageChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onMic: () -> Unit,
+    commuteMode: Boolean,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -446,7 +587,9 @@ private fun CommandBar(
                             style = NovaTypography.bodyMedium
                         )
                     },
-                    textStyle = NovaTypography.bodyLarge,
+                    textStyle = NovaTypography.bodyLarge.copy(
+                        fontSize = if (commuteMode) 19.sp else NovaTypography.bodyLarge.fontSize
+                    ),
                     shape = RoundedCornerShape(16.dp),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -464,7 +607,7 @@ private fun CommandBar(
                 Button(
                     onClick = onMic,
                     enabled = enabled,
-                    modifier = Modifier.size(50.dp),
+                    modifier = Modifier.size(if (commuteMode) 64.dp else 50.dp),
                     shape = CircleShape,
                     contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -477,7 +620,7 @@ private fun CommandBar(
                 Button(
                     onClick = onSubmit,
                     enabled = enabled && command.isNotBlank(),
-                    modifier = Modifier.size(50.dp),
+                    modifier = Modifier.size(if (commuteMode) 64.dp else 50.dp),
                     shape = CircleShape,
                     contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan)
@@ -508,9 +651,51 @@ private fun CommandBar(
                     }
                 )
                 Text(
-                    "  •  ENGLISH / HINGLISH / हिंदी",
+                    "  •  ${if (speechLanguageTag == "hi-IN") "HINDI" else "ENGLISH / HINGLISH"}",
                     style = NovaTypography.labelSmall.copy(fontSize = 9.sp),
                     color = SlateMuted
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TextButton(
+                    onClick = { onSpeechLanguageChange("en-IN") },
+                    enabled = enabled
+                ) {
+                    Text(
+                        "EN-IN",
+                        style = NovaTypography.labelSmall,
+                        color = if (speechLanguageTag == "en-IN") ElectricCyan else SlateMuted
+                    )
+                }
+                TextButton(
+                    onClick = { onSpeechLanguageChange("hi-IN") },
+                    enabled = enabled
+                ) {
+                    Text(
+                        "HI-IN",
+                        style = NovaTypography.labelSmall,
+                        color = if (speechLanguageTag == "hi-IN") ElectricCyan else SlateMuted
+                    )
+                }
+                if (taskState == InstinctTaskState.LISTENING) {
+                    Text(
+                        "MIC ${audioRmsDb.toInt()} dB",
+                        style = NovaTypography.labelSmall.copy(fontSize = 9.sp),
+                        color = PrivacyEmerald
+                    )
+                }
+            }
+            if (partialTranscript.isNotBlank()) {
+                Text(
+                    partialTranscript,
+                    style = NovaTypography.bodySmall,
+                    color = AlabasterInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -523,7 +708,11 @@ private fun TodaysBriefCard(
     people: Int,
     reminders: List<MemoryItem>,
     batteryPercent: Int?,
-    notificationPreview: List<String>,
+    notificationPreview: List<TriagedNotification>,
+    notificationSummary: String,
+    onQuickReply: (NotificationReplyAction, String) -> Boolean,
+    quickReplyStatus: String?,
+    quickRepliesEnabled: Boolean,
     notificationAccessGranted: Boolean,
     accessError: String?,
     onEnableNotificationAccess: () -> Unit
@@ -572,16 +761,127 @@ private fun TodaysBriefCard(
         accessError?.let {
             Text(it, style = NovaTypography.bodySmall, color = SensorAmber)
         }
+        Text(
+            notificationSummary,
+            style = NovaTypography.bodySmall,
+            color = SlateMuted,
+            modifier = Modifier.padding(top = 8.dp)
+        )
         if (notificationPreview.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            notificationPreview.forEach { line ->
-                Text(
-                    line,
-                    style = NovaTypography.bodySmall,
-                    color = SlateMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            notificationPreview.forEach { notification ->
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "${notification.title}: ${notification.text}",
+                        style = NovaTypography.bodySmall,
+                        color = SlateMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val protectedNotification =
+                        SensitiveSurfaceGuard.isProtectedPackage(notification.packageName) ||
+                            SensitiveSurfaceGuard.isProtectedText(notification.title) ||
+                            SensitiveSurfaceGuard.isProtectedText(notification.text)
+                    if (!protectedNotification) {
+                        notification.replyActions.forEach { action ->
+                            Text(
+                                action.label,
+                                style = NovaTypography.labelSmall,
+                                color = ElectricCyan
+                            )
+                            action.choices.take(MAX_QUICK_REPLY_CHOICES).forEach { choice ->
+                                TextButton(
+                                    onClick = { onQuickReply(action, choice) },
+                                    enabled = quickRepliesEnabled
+                                ) {
+                                    Text(
+                                        choice,
+                                        style = NovaTypography.bodySmall,
+                                        color = ElectricCyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (action.allowsFreeFormInput) {
+                                var replyText by remember(action.id) { mutableStateOf("") }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = replyText,
+                                        onValueChange = { replyText = it.take(2_000) },
+                                        modifier = Modifier.weight(1f),
+                                        enabled = quickRepliesEnabled,
+                                        singleLine = true,
+                                        placeholder = {
+                                            Text("Reply…", color = SlateMuted)
+                                        },
+                                        textStyle = NovaTypography.bodySmall,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = ElectricCyan,
+                                            unfocusedBorderColor = HairlineStroke,
+                                            focusedTextColor = AlabasterInk,
+                                            unfocusedTextColor = AlabasterInk,
+                                            focusedContainerColor = ObsidianCanvas,
+                                            unfocusedContainerColor = ObsidianCanvas
+                                        )
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            if (onQuickReply(action, replyText)) {
+                                                replyText = ""
+                                            }
+                                        },
+                                        enabled = replyText.isNotBlank() && quickRepliesEnabled
+                                    ) {
+                                        Text("SEND", color = ElectricCyan)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        quickReplyStatus?.let { status ->
+            Text(
+                status,
+                style = NovaTypography.bodySmall,
+                color = if (status.startsWith("Quick reply sent")) PrivacyEmerald else SensorAmber,
+                modifier = Modifier.padding(top = 5.dp)
+            )
+        }
+    }
+
+    private const val MAX_QUICK_REPLY_CHOICES = 3
+
+    private fun buildNotificationSummary(
+        notifications: List<TriagedNotification>,
+        needsAction: Int,
+        people: Int
+    ): String {
+        if (notifications.isEmpty()) return "Active notification digest: no notifications available."
+        val recent = notifications
+            .asSequence()
+            .filter {
+                it.category == NotificationCategory.NEEDS_ACTION ||
+                    it.category == NotificationCategory.PEOPLE
+            }
+            .take(2)
+            .joinToString(separator = " · ") { "${it.title}: ${it.text}" }
+        return buildString {
+            append("Active notification digest: ")
+            append(notifications.size)
+            append(" notifications; ")
+            append(needsAction)
+            append(" need action; ")
+            append(people)
+            append(" from people.")
+            if (recent.isNotBlank()) {
+                append(" Latest: ")
+                append(recent)
             }
         }
     }

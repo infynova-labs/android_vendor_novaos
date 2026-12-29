@@ -68,9 +68,13 @@ object InstinctStateBus {
     private var activeTask: ActiveTask? = null
     private val _taskState = MutableStateFlow(InstinctTaskState.IDLE)
     private val _receipts = MutableStateFlow<List<ActionReceipt>>(emptyList())
+    private val _partialTranscript = MutableStateFlow("")
+    private val _audioRmsDb = MutableStateFlow(-2f)
 
     val taskState: StateFlow<InstinctTaskState> = _taskState.asStateFlow()
     val receipts: StateFlow<List<ActionReceipt>> = _receipts.asStateFlow()
+    val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
+    val audioRmsDb: StateFlow<Float> = _audioRmsDb.asStateFlow()
 
     fun beginTask(sanitizedPrompt: String, piiMaskedCount: Int): String =
         synchronized(lock) {
@@ -87,6 +91,19 @@ object InstinctStateBus {
 
     fun setTaskState(state: InstinctTaskState) {
         _taskState.value = state
+    }
+
+    fun publishPartialTranscript(value: String) {
+        _partialTranscript.value = value.take(MAX_RECEIPT_TEXT_LENGTH)
+    }
+
+    fun publishAudioRmsDb(value: Float) {
+        _audioRmsDb.value = value.takeIf { it.isFinite() } ?: -2f
+    }
+
+    fun clearVoiceTelemetry() {
+        _partialTranscript.value = ""
+        _audioRmsDb.value = -2f
     }
 
     fun recordStep(step: String, permissionUsed: String? = null) {

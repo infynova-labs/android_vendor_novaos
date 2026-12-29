@@ -1,7 +1,6 @@
 package com.infynova.novaagent.ui.launcher
 
 import android.content.ClipboardManager
-import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,7 +24,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,6 +45,8 @@ import com.infynova.novaagent.memory.MemoryVaultStatus
 import com.infynova.novaagent.nlp.IntentAction
 import com.infynova.novaagent.nlp.MultilingualIntentParser
 import com.infynova.novaagent.perception.ActionTraceRepository
+import com.infynova.novaagent.perception.RealVoiceAndOcrEngine
+import com.infynova.novaagent.perception.VoiceInputHandler
 import com.infynova.novaagent.ui.theme.AlabasterInk
 import com.infynova.novaagent.ui.theme.CarbonElevated
 import com.infynova.novaagent.ui.theme.ElectricCyan
@@ -64,7 +64,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun CaptureSpaceScreen(
-    onVoiceInput: ((String) -> Unit) -> Unit,
+    onVoiceInput: VoiceInputHandler,
+    voiceAndOcrEngine: RealVoiceAndOcrEngine,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -82,18 +83,17 @@ fun CaptureSpaceScreen(
             coroutineScope.launch {
                 try {
                     KillSwitchController.checkActive()
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
                     val displayName = queryDisplayName(context, uri)
-                    vault.addMemory(
-                        kind = MemoryKind.SCREENSHOT_OCR,
-                        content = "Screenshot reference: $displayName\nSource: ${encodeUriForVault(uri)}",
-                        tags = listOf("screenshot", "imported", "ocr-not-available")
+                    val result = voiceAndOcrEngine.recognizeScreenshotAndSave(
+                        uri = uri,
+                        displayName = displayName,
+                        memoryVault = vault
                     )
-                    statusMessage =
-                        "Screenshot reference saved in encrypted memory. OCR text extraction is not available in this build."
+                    statusMessage = if (result.extractedReminder != null) {
+                        "On-device OCR saved ${result.piiMaskedCount} redaction(s) and extracted a reminder for review."
+                    } else {
+                        "On-device OCR saved ${result.piiMaskedCount} redaction(s). No actions were taken."
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -131,7 +131,8 @@ fun CaptureSpaceScreen(
             onClick = {
                 haptics(HapticType.SUBTLE_TICK)
                 statusMessage = "Listening for a private voice note…"
-                onVoiceInput { transcription ->
+                val language = if (Locale.getDefault().language == "hi") "hi-IN" else "en-IN"
+                onVoiceInput(language) { transcription ->
                     coroutineScope.launch {
                         try {
                             KillSwitchController.checkActive()
@@ -202,7 +203,7 @@ fun CaptureSpaceScreen(
 
         CaptureActionCard(
             title = "IMPORT RECENT SCREENSHOT",
-            description = "Choose an image. NovaOS saves a private, persistent reference to it.",
+            description = "Choose an image. OCR text is saved privately on this device.",
             actionLabel = "CHOOSE IMAGE",
             enabled = !killSwitchActive,
             onClick = {
@@ -215,7 +216,7 @@ fun CaptureSpaceScreen(
             Text(
                 message,
                 style = NovaTypography.bodySmall,
-                color = if (message.startsWith("Screenshot reference saved")) ElectricCyan else SensorAmber,
+                color = if (message.startsWith("On-device OCR saved")) ElectricCyan else SensorAmber,
                 modifier = Modifier.padding(vertical = 10.dp)
             )
         }
@@ -248,34 +249,7 @@ fun CaptureSpaceScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(capturedItems, key = MemoryItem::id) { item ->
-                    CapturedMemoryCard(
-                        item = item,
-                        onOpenScreenshot = if (item.kind == MemoryKind.SCREENSHOT_OCR) {
-                            {
-                                val encodedUri = item.content.lineSequence()
-                                    .firstOrNull { it.startsWith("Source: ") }
-                                    ?.removePrefix("Source: ")
-                                if (encodedUri.isNullOrBlank()) {
-                                    statusMessage = "This memory item has no saved screenshot reference."
-                                } else {
-                                    try {
-                                        val source = Uri.parse(Uri.decode(encodedUri))
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, source)
-                                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        )
-                                        statusMessage = null
-                                    } catch (error: android.content.ActivityNotFoundException) {
-                                        statusMessage = "No image viewer is available."
-                                    } catch (error: SecurityException) {
-                                        statusMessage = "Android denied opening the screenshot reference."
-                                    }
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    )
+                    CapturedMemoryCard(item = item)
                 }
             }
         }
@@ -327,7 +301,7 @@ private fun CaptureActionCard(
 }
 
 @Composable
-private fun CapturedMemoryCard(item: MemoryItem, onOpenScreenshot: (() -> Unit)?) {
+private fun CapturedMemoryCard(item: MemoryItem) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -363,11 +337,6 @@ private fun CapturedMemoryCard(item: MemoryItem, onOpenScreenshot: (() -> Unit)?
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
-            if (onOpenScreenshot != null) {
-                TextButton(onClick = onOpenScreenshot) {
-                    Text("OPEN SCREENSHOT", style = NovaTypography.labelSmall, color = ElectricCyan)
-                }
-            }
         }
     }
 }
@@ -377,17 +346,6 @@ private fun captureTags(action: IntentAction): List<String> = buildList {
     add("parsed_${action.name.lowercase(Locale.ROOT)}")
     if (action != IntentAction.UNMATCHED) add("actionable_review_required")
 }
-
-private fun encodeUriForVault(uri: Uri): String =
-    uri.toString().map { char ->
-        if (char == '%') {
-            "%25"
-        } else if (char.isDigit()) {
-            "%${char.code.toString(16).uppercase(Locale.ROOT).padStart(2, '0')}"
-        } else {
-            char.toString()
-        }
-    }.joinToString("")
 
 private fun queryDisplayName(context: android.content.Context, uri: Uri): String {
     context.contentResolver.query(
